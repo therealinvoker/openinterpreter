@@ -904,7 +904,7 @@ fn mcp_initialize_request_params(
     }
     InitializeRequestParams::new(
         capabilities,
-        Implementation::new("codex-mcp-client", env!("CARGO_PKG_VERSION")).with_title("Bolt"),
+        Implementation::new("codex-mcp-client", env!("CARGO_PKG_VERSION")).with_title("Bowline"),
     )
     .with_protocol_version(ProtocolVersion::V_2025_06_18)
 }

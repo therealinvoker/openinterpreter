@@ -257,7 +257,7 @@ pub async fn perform_oauth_login_return_url_with_http_client(
     Ok(OauthLoginHandle::new(authorization_url, completion))
 }
 
-/// The page the browser lands on after the provider redirects back, styled like Bolt.
+/// The page the browser lands on after the provider redirects back, styled like Bowline.
 fn callback_page(title: &str, detail: &str, status: u16) -> Response<std::io::Cursor<Vec<u8>>> {
     let escape = |text: &str| {
         text.replace('&', "&amp;")
@@ -268,7 +268,7 @@ fn callback_page(title: &str, detail: &str, status: u16) -> Response<std::io::Cu
     // The app passes its own link scheme (bolt:// in release, bolt-dev:// in development).
     let open_url = std::env::var("BOLT_APP_URL").unwrap_or_else(|_| "bolt://".to_string());
     let mark = if status == 200 {
-        r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#
+        r#"<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>"#
     } else {
         r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>"#
     };
@@ -292,14 +292,14 @@ fn callback_page(title: &str, detail: &str, status: u16) -> Response<std::io::Cu
         String::new()
     };
     let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Bolt</title><style>
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Bowline</title><style>
 :root{{color-scheme:light dark;--bg:#fafafa;--fg:#171717;--muted:#737373;--line:#e5e5e5;--card:#fff}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#0f0f0f;--fg:#ededed;--muted:#a3a3a3;--line:#262626;--card:#171717}}}}
 *{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif}}
 main{{width:min(360px,calc(100vw - 32px));padding:32px 28px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:center}}
 a.open{{display:inline-block;margin-top:20px;padding:8px 16px;border-radius:8px;background:var(--fg);color:var(--bg);font-weight:500;text-decoration:none}}a.open:hover{{opacity:.85}}
 svg{{width:32px;height:32px;margin-bottom:14px;color:var(--muted)}}h1{{margin:0 0 6px;font-size:17px;font-weight:500}}p{{margin:0;color:var(--muted)}}
-</style></head><body><main><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{mark}</svg><h1>{title}</h1><p>{detail}</p><a class="open" href="{open_url}">Open Bolt</a></main>{reopen}</body></html>"#,
+</style></head><body><main><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{mark}</svg><h1>{title}</h1><p>{detail}</p><a class="open" href="{open_url}">Open Bowline</a></main>{reopen}</body></html>"#,
         title = escape(title),
         detail = escape(detail),
         open_url = escape(&open_url),
@@ -325,7 +325,7 @@ fn spawn_callback_server(
                 CallbackOutcome::Success(OauthCallbackResult { code, state, iss }) => {
                     let response = callback_page(
                         "You're connected",
-                        "You can close this tab and go back to Bolt.",
+                        "You can close this tab and go back to Bowline.",
                         200,
                     );
                     if let Err(err) = request.respond(response) {
@@ -343,7 +343,7 @@ fn spawn_callback_server(
                 CallbackOutcome::Error(error) => {
                     let response = callback_page(
                         "Sign-in didn't finish",
-                        &format!("{error}. Go back to Bolt and try connecting again."),
+                        &format!("{error}. Go back to Bowline and try connecting again."),
                         400,
                     );
                     if let Err(err) = request.respond(response) {
@@ -357,7 +357,7 @@ fn spawn_callback_server(
                 CallbackOutcome::Invalid => {
                     let response = callback_page(
                         "Sign-in didn't finish",
-                        "This sign-in link isn't valid. Go back to Bolt and try connecting again.",
+                        "This sign-in link isn't valid. Go back to Bowline and try connecting again.",
                         400,
                     );
                     if let Err(err) = request.respond(response) {
@@ -742,7 +742,7 @@ async fn start_authorization(
         let mut oauth_state =
             OAuthState::new_with_oauth_http_client(server_url, http_client).await?;
         oauth_state
-            .start_authorization(scopes, redirect_uri, Some("Bolt"))
+            .start_authorization(scopes, redirect_uri, Some("Bowline"))
             .await?;
         return Ok(oauth_state);
     };
