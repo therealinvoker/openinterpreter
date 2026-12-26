@@ -141,6 +141,19 @@ pub(crate) fn convert_request(
                     &mut pending_assistant_content,
                     &mut pending_tool_calls,
                 );
+                // Developer text that opens the conversation joins the system prompt, so the
+                // fixed part of every chat is one leading system message. Local engines
+                // (PolyStrata, llama.cpp) cache and pre-load only that leading block.
+                if role == "developer"
+                    && let [system_message] = messages.as_mut_slice()
+                    && system_message.role == "system"
+                    && let Some(text) = text_only_content(content)
+                    && let Some(Value::String(system)) = system_message.content.as_mut()
+                {
+                    system.push_str("\n\n");
+                    system.push_str(&text);
+                    continue;
+                }
                 messages.push(ChatMessage {
                     role: chat_message_role(role).to_string(),
                     content: converted_content,
@@ -392,6 +405,19 @@ fn merge_pending_assistant_content(
             *pending_assistant_content = Some(json!([existing, next,]));
         }
     }
+}
+
+fn text_only_content(content: &[ContentItem]) -> Option<String> {
+    let mut parts = Vec::with_capacity(content.len());
+    for item in content {
+        match item {
+            ContentItem::InputText { text } | ContentItem::OutputText { text } => {
+                parts.push(text.as_str())
+            }
+            _ => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 fn reasoning_content_text(content: Option<&[ReasoningItemContent]>) -> Option<String> {
@@ -898,6 +924,51 @@ mod tests {
             tool_kinds.get("shell_command"),
             Some(&ToolOutputKind::Function)
         );
+    }
+
+    #[test]
+    fn convert_request_folds_leading_developer_text_into_the_system_prompt() {
+        let message = |role: &str, text: &str| ResponseItem::Message {
+            id: None,
+            role: role.to_string(),
+            content: vec![ContentItem::InputText {
+                text: text.to_string(),
+            }],
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        };
+        let request = ResponsesApiRequest {
+            model: "qwen3.6-35b-a3b".to_string(),
+            instructions: "base".to_string(),
+            input: vec![
+                message("developer", "app tools"),
+                message("developer", "connectors"),
+                message("user", "hi"),
+                message("developer", "later note"),
+            ],
+            tools: Some(Vec::new()),
+            tool_choice: "auto".to_string(),
+            parallel_tool_calls: true,
+            reasoning: None,
+            store: false,
+            stream: true,
+            stream_options: None,
+            include: Vec::new(),
+            service_tier: None,
+            prompt_cache_key: None,
+            client_metadata: None,
+            text: None,
+        };
+
+        let (chat, _) = convert_request(&request).expect("request should convert");
+
+        let roles: Vec<_> = chat.messages.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, vec!["system", "user", "user"]);
+        assert_eq!(
+            chat.messages[0].content,
+            Some(json!("base\n\napp tools\n\nconnectors"))
+        );
+        assert_eq!(chat.messages[2].content, Some(json!("later note")));
     }
 
     #[test]
