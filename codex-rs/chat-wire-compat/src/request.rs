@@ -332,10 +332,14 @@ pub(crate) fn convert_request(
         response_format: convert_response_format(request.text.as_ref()),
         service_tier: request.service_tier.clone(),
         store: Some(request.store),
-        // Chat Completions support is the compatibility path. We intentionally avoid forwarding
-        // Responses-specific reasoning controls here because real OpenAI chat-completions
-        // endpoints reject tool-enabled requests that include reasoning_effort.
-        reasoning_effort: None,
+        // api.openai.com rejects tool-enabled chat requests that carry this, so
+        // `sanitize_chat_body_for_provider` strips it there.
+        reasoning_effort: request
+            .reasoning
+            .as_ref()
+            .and_then(|reasoning| reasoning.effort.as_ref())
+            .and_then(|effort| serde_json::to_value(effort).ok())
+            .and_then(|effort| effort.as_str().map(str::to_string)),
         verbosity: request
             .text
             .as_ref()
@@ -818,6 +822,37 @@ mod tests {
     use super::*;
     use codex_api::TextFormatType;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn convert_request_forwards_the_chosen_reasoning_effort() {
+        let mut request = ResponsesApiRequest {
+            model: "qwen3.6-35b-a3b".to_string(),
+            instructions: String::new(),
+            input: Vec::new(),
+            tools: None,
+            tool_choice: "auto".to_string(),
+            parallel_tool_calls: true,
+            reasoning: Some(codex_api::Reasoning {
+                effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+                summary: None,
+                context: None,
+            }),
+            store: false,
+            stream: true,
+            stream_options: None,
+            include: Vec::new(),
+            service_tier: None,
+            prompt_cache_key: None,
+            client_metadata: None,
+            text: None,
+        };
+        let (chat, _) = convert_request(&request).expect("request should convert");
+        assert_eq!(chat.reasoning_effort.as_deref(), Some("low"));
+
+        request.reasoning = None;
+        let (chat, _) = convert_request(&request).expect("request should convert");
+        assert_eq!(chat.reasoning_effort, None);
+    }
 
     #[test]
     fn convert_request_maps_messages_and_tools() {

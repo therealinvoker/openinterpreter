@@ -166,6 +166,7 @@ use codex_model_provider::create_model_provider;
 #[cfg(test)]
 use codex_model_provider_info::DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS;
 use codex_model_provider_info::ModelProviderInfo;
+use codex_model_provider_info::WireApi;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_response_debug_context::extract_response_debug_context;
@@ -916,11 +917,24 @@ impl ModelClient {
             .then_some(StreamOptions {
                 reasoning_summary_delivery: codex_api::ReasoningSummaryDelivery::SequentialCutoff,
             });
-        let reasoning = Self::build_reasoning(model_info, effort, summary);
+        let reasoning = Self::build_reasoning(model_info, effort.clone(), summary);
         let include = if reasoning.is_some() {
             vec!["reasoning.encrypted_content".to_string()]
         } else {
             Vec::new()
+        };
+        // Chat Completions servers (local engines, OpenAI-compatible gateways) take a
+        // plain `reasoning_effort` whatever this model's catalog metadata says, so a
+        // model with no catalog entry still gets the effort the user chose.
+        let reasoning = match reasoning {
+            None if self.state.provider.info().wire_api == WireApi::Chat => {
+                effort.map(|effort| Reasoning {
+                    effort: Some(reasoning_effort_for_request(effort)),
+                    summary: None,
+                    context: None,
+                })
+            }
+            reasoning => reasoning,
         };
         let verbosity = if model_info.support_verbosity {
             self.state.model_verbosity.or(model_info.default_verbosity)

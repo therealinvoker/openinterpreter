@@ -335,6 +335,14 @@ fn sanitize_chat_body_for_provider(body: &mut Value, base_url: &str) {
         ensure_chat_token_limit(body, OPENROUTER_DEFAULT_TOKEN_LIMIT);
     }
 
+    // OpenAI's own chat completions endpoint rejects `reasoning_effort` on
+    // tool-enabled requests.
+    if host.contains("api.openai.com")
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.remove("reasoning_effort");
+    }
+
     // Groq's chat completions endpoint is strict about unknown fields.
     let is_groq = host.contains("api.groq.com");
     if !is_groq {
@@ -686,6 +694,19 @@ mod tests {
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[1]["role"], "user");
         assert_eq!(messages[2]["role"], "user");
+    }
+
+    #[test]
+    fn openai_sanitizer_drops_reasoning_effort_and_others_keep_it() {
+        let body = serde_json::json!({"model": "m", "messages": [], "reasoning_effort": "low"});
+
+        let mut openai = body.clone();
+        sanitize_chat_body_for_provider(&mut openai, "https://api.openai.com/v1");
+        assert_eq!(openai.get("reasoning_effort"), None);
+
+        let mut local = body.clone();
+        sanitize_chat_body_for_provider(&mut local, "http://127.0.0.1:8080/v1");
+        assert_eq!(local, body);
     }
 
     #[test]
