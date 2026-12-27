@@ -279,7 +279,20 @@ impl ContextManager {
         cut_idx =
             self.trim_pre_turn_context_updates(&snapshot, first_instruction_turn_idx, cut_idx);
 
-        self.replace(snapshot[..cut_idx].to_vec());
+        if n_from_end < user_positions.len() {
+            self.replace(snapshot[..cut_idx].to_vec());
+            return;
+        }
+
+        // Every turn is gone, so the next turn injects the full initial context again. Drop the
+        // copy it would duplicate; other session-prefix items stay.
+        self.reference_context_item = None;
+        let kept = snapshot[..cut_idx]
+            .iter()
+            .filter(|item| !is_initial_context_item(item))
+            .cloned()
+            .collect();
+        self.replace(kept);
     }
 
     pub(crate) fn update_token_info(
@@ -461,6 +474,21 @@ impl ContextManager {
             }
         }
         cut_idx
+    }
+}
+
+/// Items `build_initial_context` emits: developer messages and the environment block. Before the
+/// first turn every developer message comes from it.
+fn is_initial_context_item(item: &ResponseItem) -> bool {
+    let ResponseItem::Message { role, content, .. } = item else {
+        return false;
+    };
+    match role.as_str() {
+        "developer" => true,
+        "user" => content.iter().any(|part| {
+            matches!(part, ContentItem::InputText { text } if text.trim_start().starts_with("<environment_context>"))
+        }),
+        _ => false,
     }
 }
 

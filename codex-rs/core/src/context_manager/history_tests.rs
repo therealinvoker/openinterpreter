@@ -964,7 +964,6 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
     );
 
     let expected_prefix_only = vec![
-        user_input_text_msg("<environment_context>ctx</environment_context>"),
         user_input_text_msg(
             "# AGENTS.md instructions for test_directory\n\n<INSTRUCTIONS>\ntest_text\n</INSTRUCTIONS>",
         ),
@@ -2257,4 +2256,21 @@ fn text_only_items_unchanged() {
     let raw_len = serde_json::to_string(&item).unwrap().len() as i64;
 
     assert_eq!(estimated, raw_len);
+}
+
+#[test]
+fn drop_all_user_turns_drops_the_initial_context_it_will_reinject() {
+    let modalities = default_input_modalities();
+    let mut history = create_history_with_items(vec![
+        developer_msg("<skills_instructions>skills</skills_instructions>"),
+        user_input_text_msg("<environment_context>ctx</environment_context>"),
+        user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
+        user_input_text_msg("turn 1 user"),
+        assistant_msg("turn 1 assistant"),
+    ]);
+    history.drop_last_n_user_turns(/*num_turns*/ 1);
+    assert_eq!(
+        history.for_prompt(&modalities),
+        vec![user_input_text_msg("<user_shell_command>echo 42</user_shell_command>")]
+    );
 }

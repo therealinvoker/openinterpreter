@@ -3271,8 +3271,10 @@ async fn thread_rollback_clears_history_when_num_turns_exceeds_existing_turns() 
     let rollback_event = wait_for_thread_rolled_back(&rx).await;
     assert_eq!(rollback_event.num_turns, 99);
 
+    // The next turn reinjects the initial context, so the rollback drops the old copy.
     let history = sess.clone_history().await;
-    assert_eq!(initial_context, history.raw_items());
+    assert!(history.raw_items().is_empty(), "{:?}", history.raw_items());
+    assert!(!initial_context.is_empty());
 }
 
 #[tokio::test]
