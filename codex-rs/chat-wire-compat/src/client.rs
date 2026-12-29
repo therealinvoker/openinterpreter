@@ -157,7 +157,7 @@ impl<T: HttpTransport> ChatCompletionsCompatClient<T> {
                         )
                         .await?
                     } else {
-                        return Err(error);
+                        return Err(context_window_error(error));
                     }
                 }
             };
@@ -207,7 +207,7 @@ impl<T: HttpTransport> ChatCompletionsCompatClient<T> {
                     )
                     .await?
                 } else {
-                    return Err(error);
+                    return Err(context_window_error(error));
                 }
             }
         };
@@ -408,6 +408,28 @@ fn openrouter_affordability_retry_body(
     cap_chat_token_limits(&mut retry_body, affordable_limit);
     ensure_chat_token_limit(&mut retry_body, affordable_limit);
     Some(retry_body)
+}
+
+/// Chat servers report an oversized prompt as a plain 400. Naming it lets the
+/// runtime mark the context full and compact, instead of failing every turn.
+fn context_window_error(error: ApiError) -> ApiError {
+    let ApiError::Transport(TransportError::Http { status, body, .. }) = &error else {
+        return error;
+    };
+    if *status != http::StatusCode::BAD_REQUEST && *status != http::StatusCode::PAYLOAD_TOO_LARGE {
+        return error;
+    }
+    let body = body.as_deref().unwrap_or_default().to_ascii_lowercase();
+    let exceeded = [
+        "the model's context is",
+        "context_length_exceeded",
+        "maximum context length",
+        "exceeds the context",
+        "exceed_context_size",
+    ]
+    .iter()
+    .any(|marker| body.contains(marker));
+    if exceeded { ApiError::ContextWindowExceeded } else { error }
 }
 
 fn openrouter_affordable_token_limit(is_openrouter: bool, error: &ApiError) -> Option<u64> {
@@ -778,6 +800,31 @@ mod tests {
         sanitize_chat_body_for_provider(&mut body, "https://openrouter.ai/api/v1");
 
         assert_eq!(body["max_tokens"], serde_json::json!(1024));
+    }
+
+    #[test]
+    fn context_window_error_names_an_oversized_prompt() {
+        let http = |status, body: &str| {
+            ApiError::Transport(TransportError::Http {
+                status,
+                url: None,
+                headers: None,
+                body: Some(body.to_string()),
+            })
+        };
+        let strata = r#"{"error":{"message":"the prompt is 84890 tokens; the model's context is 65536"}}"#;
+        assert!(matches!(
+            context_window_error(http(http::StatusCode::BAD_REQUEST, strata)),
+            ApiError::ContextWindowExceeded
+        ));
+        assert!(matches!(
+            context_window_error(http(http::StatusCode::BAD_REQUEST, r#"{"error":"bad tool"}"#)),
+            ApiError::Transport(_)
+        ));
+        assert!(matches!(
+            context_window_error(http(http::StatusCode::INTERNAL_SERVER_ERROR, strata)),
+            ApiError::Transport(_)
+        ));
     }
 
     #[test]

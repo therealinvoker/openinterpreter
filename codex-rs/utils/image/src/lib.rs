@@ -30,6 +30,10 @@ pub const MAX_DIMENSION: u32 = 2048;
 /// requirement or target upload size.
 pub const MAX_PROMPT_IMAGE_INPUT_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Largest encoded image sent to the model outside `Original` mode. Every request resends
+/// the whole history, so a few full-size PNGs push the body past provider request limits.
+pub const MAX_PROMPT_IMAGE_UPLOAD_BYTES: usize = 768 * 1024;
+const UPLOAD_SHRINK_STEPS: usize = 6;
 
 pub mod error;
 
@@ -68,6 +72,7 @@ pub struct PromptImageResizeLimits {
     pub max_patches: usize,
 }
 
+#[derive(Clone)]
 struct ImageMetadata {
     icc_profile: Option<Vec<u8>>,
     exif: Option<Vec<u8>>,
@@ -152,11 +157,12 @@ pub fn load_for_prompt_bytes(
             PromptImageMode::ResizeToFit | PromptImageMode::Original => None,
         };
 
-        let encoded = if let Some((width, height, resized)) = target_dimensions {
+        let encoded = if let Some((width, height, resized)) = &target_dimensions {
+            let (width, height) = (*width, *height);
             let target_format = format
                 .filter(|format| can_preserve_source_bytes(*format))
                 .unwrap_or(ImageFormat::Png);
-            let (bytes, output_format) = encode_image(&resized, target_format, metadata)?;
+            let (bytes, output_format) = encode_image(resized, target_format, metadata.clone())?;
             let mime = format_to_mime(output_format);
             EncodedImage {
                 bytes: bytes.into(),
@@ -174,7 +180,8 @@ pub fn load_for_prompt_bytes(
                     height,
                 }
             } else {
-                let (bytes, output_format) = encode_image(&dynamic, ImageFormat::Png, metadata)?;
+                let (bytes, output_format) =
+                    encode_image(&dynamic, ImageFormat::Png, metadata.clone())?;
                 let mime = format_to_mime(output_format);
                 EncodedImage {
                     bytes: bytes.into(),
@@ -185,11 +192,42 @@ pub fn load_for_prompt_bytes(
             }
         };
 
-        Ok(encoded)
+        if mode == PromptImageMode::Original || encoded.bytes.len() <= MAX_PROMPT_IMAGE_UPLOAD_BYTES
+        {
+            return Ok(encoded);
+        }
+        let source = target_dimensions
+            .as_ref()
+            .map_or(&dynamic, |(_, _, resized)| resized);
+        shrink_to_upload_budget(source, metadata)
     })()?;
 
     cache_image(&IMAGE_CACHE, key, image.clone(), MAX_IMAGE_CACHE_BYTES);
     Ok(image)
+}
+
+/// Re-encodes as JPEG, then downscales by a quarter per step until it fits the upload budget.
+fn shrink_to_upload_budget(
+    image: &DynamicImage,
+    metadata: ImageMetadata,
+) -> Result<EncodedImage, ImageProcessingError> {
+    let mut current = DynamicImage::ImageRgb8(image.to_rgb8());
+    let mut step = 0;
+    loop {
+        let (bytes, format) = encode_image(&current, ImageFormat::Jpeg, metadata.clone())?;
+        if bytes.len() <= MAX_PROMPT_IMAGE_UPLOAD_BYTES || step >= UPLOAD_SHRINK_STEPS {
+            return Ok(EncodedImage {
+                bytes: bytes.into(),
+                mime: format_to_mime(format),
+                width: current.width(),
+                height: current.height(),
+            });
+        }
+        let width = (current.width() * 3 / 4).max(1);
+        let height = (current.height() * 3 / 4).max(1);
+        current = current.resize_exact(width, height, FilterType::Triangle);
+        step += 1;
+    }
 }
 
 fn cache_image(cache: &ImageCache, key: ImageCacheKey, image: EncodedImage, byte_capacity: usize) {

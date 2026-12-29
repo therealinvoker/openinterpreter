@@ -296,6 +296,43 @@ async fn resize_with_limits_respects_dimension_and_patch_budgets() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn oversized_png_is_shrunk_to_upload_budget() {
+    let mut seed = 0x9e37_79b9u32;
+    let image = ImageBuffer::from_fn(1600, 1600, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let [r, g, b, _] = seed.to_le_bytes();
+        Rgba([r, g, b, 255])
+    });
+    let original_bytes = image_bytes(&image, ImageFormat::Png);
+    assert!(original_bytes.len() > MAX_PROMPT_IMAGE_UPLOAD_BYTES);
+    let limits = PromptImageResizeLimits {
+        max_dimension: 2048,
+        max_patches: 2_500,
+    };
+
+    let processed = load_for_prompt_bytes(
+        Path::new("in-memory-image"),
+        original_bytes.clone(),
+        PromptImageMode::ResizeWithLimits(limits),
+    )
+    .expect("process oversized image");
+
+    assert_eq!(processed.mime, "image/jpeg");
+    assert!(processed.bytes.len() <= MAX_PROMPT_IMAGE_UPLOAD_BYTES);
+    assert!(processed.width < 1600 && processed.width == processed.height);
+
+    let original = load_for_prompt_bytes(
+        Path::new("in-memory-image"),
+        original_bytes.clone(),
+        PromptImageMode::Original,
+    )
+    .expect("process original image");
+    assert_eq!(original.bytes.len(), original_bytes.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn fails_cleanly_for_invalid_images() {
     let err = load_for_prompt_bytes(
         Path::new("in-memory-image"),

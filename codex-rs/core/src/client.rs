@@ -884,6 +884,10 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
     ) -> Result<ResponsesApiRequest> {
         let mut input = prompt.get_formatted_input_for_request(model_info.use_responses_lite);
+        crate::image_preparation::omit_older_tool_images(
+            &mut input,
+            crate::image_preparation::MAX_RESENT_TOOL_IMAGES,
+        );
         let is_openai = self.state.provider.info().is_openai();
         if !is_openai {
             input

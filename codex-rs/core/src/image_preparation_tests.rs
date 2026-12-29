@@ -197,3 +197,42 @@ fn preparation_errors_use_bounded_actionable_placeholders() {
         assert_eq!(error.placeholder(), expected);
     }
 }
+
+#[test]
+fn only_the_newest_tool_images_are_resent() {
+    let image = |n: usize| FunctionCallOutputContentItem::InputImage {
+        image_url: format!("data:image/png;base64,{n}"),
+        detail: None,
+    };
+    let output = |call: usize, parts: Vec<FunctionCallOutputContentItem>| {
+        ResponseItem::CustomToolCallOutput {
+            id: None,
+            call_id: format!("call-{call}"),
+            name: None,
+            output: FunctionCallOutputPayload {
+                body: FunctionCallOutputBody::ContentItems(parts),
+                success: None,
+            },
+            internal_chat_message_metadata_passthrough: None,
+        }
+    };
+    let mut items = vec![
+        output(1, vec![image(1)]),
+        output(2, vec![image(2), image(3)]),
+        output(3, vec![image(4)]),
+    ];
+
+    omit_older_tool_images(&mut items, 2);
+
+    let kept: Vec<bool> = items
+        .iter_mut()
+        .flat_map(|item| match item {
+            ResponseItem::CustomToolCallOutput { output, .. } => {
+                output.content_items_mut().unwrap().clone()
+            }
+            _ => unreachable!(),
+        })
+        .map(|part| matches!(part, FunctionCallOutputContentItem::InputImage { .. }))
+        .collect();
+    assert_eq!(kept, vec![false, false, true, true]);
+}

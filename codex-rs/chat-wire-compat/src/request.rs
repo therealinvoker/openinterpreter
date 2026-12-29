@@ -42,6 +42,10 @@ pub(crate) struct ChatCompletionRequest {
     pub(crate) model: String,
     pub(crate) messages: Vec<ChatMessage>,
     pub(crate) stream: bool,
+    /// Without `include_usage`, chat servers stream no token counts, so the
+    /// runtime never learns the context size and never auto-compacts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stream_options: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<Vec<ChatTool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -339,6 +343,7 @@ pub(crate) fn convert_request(
         model: request.model.clone(),
         messages,
         stream: request.stream,
+        stream_options: request.stream.then(|| json!({ "include_usage": true })),
         tools,
         tool_choice: Some(request.tool_choice.clone()),
         parallel_tool_calls: Some(request.parallel_tool_calls),
@@ -874,6 +879,7 @@ mod tests {
         };
         let (chat, _) = convert_request(&request).expect("request should convert");
         assert_eq!(chat.reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(chat.stream_options, Some(json!({ "include_usage": true })));
 
         request.reasoning = None;
         let (chat, _) = convert_request(&request).expect("request should convert");

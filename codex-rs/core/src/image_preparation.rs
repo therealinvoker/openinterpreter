@@ -47,6 +47,36 @@ impl ImagePreparationError {
     }
 }
 
+/// Tool-output images older than the newest few are resent as text. Every request carries
+/// the whole history, so screenshots and viewed images would otherwise pile up until the
+/// body is refused (HTTP 413).
+pub(crate) const MAX_RESENT_TOOL_IMAGES: usize = 3;
+const OLDER_TOOL_IMAGE_PLACEHOLDER: &str =
+    "[earlier image removed to keep the request small; view it again if you still need it]";
+
+pub(crate) fn omit_older_tool_images(items: &mut [ResponseItem], keep: usize) {
+    let mut seen = 0;
+    for item in items.iter_mut().rev() {
+        let content = match item {
+            ResponseItem::FunctionCallOutput { output, .. }
+            | ResponseItem::CustomToolCallOutput { output, .. } => output.content_items_mut(),
+            _ => None,
+        };
+        let Some(content) = content else { continue };
+        for part in content.iter_mut().rev() {
+            if !matches!(part, FunctionCallOutputContentItem::InputImage { .. }) {
+                continue;
+            }
+            seen += 1;
+            if seen > keep {
+                *part = FunctionCallOutputContentItem::InputText {
+                    text: OLDER_TOOL_IMAGE_PLACEHOLDER.to_string(),
+                };
+            }
+        }
+    }
+}
+
 pub(crate) fn prepare_response_items(items: &mut [ResponseItem]) {
     for item in items {
         match item {
